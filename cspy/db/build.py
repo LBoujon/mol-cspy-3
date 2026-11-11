@@ -12,8 +12,8 @@ LOG = logging.getLogger(__name__)
 
 def build_db_from_shelx_string(file_contents: list[str], 
                                dbname: str, 
-                               molid: str = "No mol_id exists", 
-                               allow_dummy: bool = False) -> None:
+                               set_dummy: tuple[int, float, float],
+                               molid: str = "No mol_id exists"):
     
     """ Iterative over a list of crystal structures in shelx format
     and add them to a database.
@@ -27,14 +27,12 @@ def build_db_from_shelx_string(file_contents: list[str],
     dbname : str
         Name of database to be created or added to
     
+    set_dummy : tuple[int, float, float]
+        List that defines values for minimisation step,
+        energy and density.
+
     molid : str
         Id of molecule in database
-
-    allow_dummy : bool
-        Logic that defines what to do if an 
-        energy and/or density can't be read.
-        If True, set energy and density to 0
-        If False, skip structure.
 
     """
 
@@ -56,15 +54,26 @@ def build_db_from_shelx_string(file_contents: list[str],
 
         header = file_content.split('\n')[0].split()
         titl = header[1]
+        min_step = 0
+
         try:
             energy = float(header[2])
             density = float(header[3])
+            if set_dummy:
+                if len(set_dummy) == 1:
+                    min_step = set_dummy[0]
+                else:
+                    min_step = set_dummy[0]
+                    LOG.warning("%s already has energy and density values. Overwriting...", titl)
+                    energy = set_dummy[1]
+                    density = set_dummy[2]
         except:
-            if allow_dummy:
-                energy = float(0)
-                density = float(0)
+            if set_dummy:
+                min_step = set_dummy[0]
+                energy = set_dummy[1]
+                density = set_dummy[2]
             else:
-                LOG.error("Can't process energy and/or density from file, and allow-dummy is diabled. Skipping...")
+                LOG.error("Can't process energy and/or density from file, and set-dummy is disabled. Skipping...")
                 continue
 
         crystals["id"].append(titl)
@@ -78,7 +87,7 @@ def build_db_from_shelx_string(file_contents: list[str],
 
     trial_data = {
         "id":crystals["id"],
-        "minimization_step":[0 for _ in range(num_crystals)],
+        "minimization_step":[min_step for _ in range(num_crystals)],
         "trial_number":[0 for _ in range(num_crystals)],
         "valid":[True for _ in range(num_crystals)],
         "minimization_time":[0.0 for _ in [1 for _ in range(num_crystals)]],
@@ -86,7 +95,7 @@ def build_db_from_shelx_string(file_contents: list[str],
     }
 
     if os.path.isfile(dbname):
-        LOG.warning("%s already existins. Appending new data to existing database. May overwrite existing data if file names clash.", dbname)
+        LOG.warning("%s already exists. Appending new data to existing database. May overwrite existing data if file names clash.", dbname)
 
     new_db = CspDataStore(dbname)
     new_db.insert_many("crystal", crystals, replace=True)
@@ -95,9 +104,9 @@ def build_db_from_shelx_string(file_contents: list[str],
 
 
 def build_db_from_shelx_files(files: list[str], 
-                               dbname: str, 
-                               molid: str = "No mol_id exists", 
-                               allow_dummy: bool = False) -> None:
+                              dbname: str, 
+                              set_dummy: tuple[int, float, float],
+                              molid: str = "No mol_id exist"):
     
     """ Iterative over a list of res files, scrape their contents
     and add them to a database. This function calls build_db_from_shelx_string
@@ -112,14 +121,12 @@ def build_db_from_shelx_files(files: list[str],
     dbname : str
         Name of database to be created or added to
     
+    set_dummy : tuple[int, float, float]
+        List that defines values for minimisation step,
+        energy and density.
+
     molid : str
         Id of molecule in database
-
-    allow_dummy : bool
-        Logic that defines what to do if an 
-        energy and/or density can't be read.
-        If True, set energy and density to 0
-        If False, skip structure.
 
     """
 
@@ -132,7 +139,7 @@ def build_db_from_shelx_files(files: list[str],
         p = Path(filename)
         file_contents.append(p.read_text())
 
-    build_db_from_shelx_string(file_contents, dbname, molid, allow_dummy)
+    build_db_from_shelx_string(file_contents, dbname, set_dummy, molid)
     
 
 def main(sys_args=None):
@@ -153,9 +160,10 @@ def main(sys_args=None):
         help="Set value for mold ID if known.",
     )
     parser.add_argument(
-        "--allow-dummy",
-        action="store_true",
-        help="Allow dummy data if energy, density, or spacegroup are missing",
+        "--set-dummy",
+        nargs="+",
+        type=float,
+        help="Set dummy data for minimisation step, energy and density if missing.",
     )
     parser.add_argument(
         "--log-level",
@@ -170,4 +178,4 @@ def main(sys_args=None):
         level=args.log_level, format=FORMATS[args.log_level], datefmt=DATEFMT
     )
 
-    build_db_from_shelx_files(args.files, args.dbname, args.molid, args.allow_dummy)
+    build_db_from_shelx_files(args.files, args.dbname, args.set_dummy, args.molid)

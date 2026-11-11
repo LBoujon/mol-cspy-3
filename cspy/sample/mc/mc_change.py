@@ -10,6 +10,8 @@ from collections import OrderedDict
 from copy import deepcopy
 from scipy.spatial.transform import Rotation
 from cspy.crystal import Crystal, SpaceGroup, AsymmetricUnit, UnitCell
+from cspy.chem import Molecule
+from cspy.flex.flex_molecule import FlexMolecule
 
 LOG = logging.getLogger(__name__)
 
@@ -61,39 +63,95 @@ def mc_accept(en_new, en_old, beta):
     return accept, lowen
 
 class MC_Move():
-    def __init__(self, param_list):
-        self.probability = param_list[0]
-        self.cutoff = param_list[1]
+    """
+    Generic class for mc move
+    """
+
+    param_order = [
+        'probability',
+        'cutoff',
+    ]
+
+    def __init__(self, param_list, prob_s, cut_off_scale, **kwargs):
+        self.param_dict = {}
+        self.probability = 0.0
+        for i, param in enumerate(MC_Move.param_order):
+            self.param_dict[param] = param_list[i]
+
+        self.cutoff = float(self.param_dict['cutoff']) * cut_off_scale
+
+        if not prob_s:
+            self.probability += float(self.param_dict['probability'])
 
 class Translation_Move(MC_Move):
-    def __init__(self, param_list):
-        super().__init__(param_list)
+    def __init__(self, param_list, **kwargs):
+        super().__init__(param_list, **kwargs)
 
 class Rotation_Move(MC_Move):
-    def __init__(self, param_list):
-        super().__init__(param_list)
+    def __init__(self, param_list, **kwargs):
+        super().__init__(param_list, **kwargs)
 
 class Unit_Cell_Length_Move(MC_Move):
-    def __init__(self, param_list):
-        super().__init__(param_list)
+    def __init__(self, param_list, **kwargs):
+        super().__init__(param_list, **kwargs)
 
 class Unit_Cell_Angle_Move(MC_Move):
-    def __init__(self, param_list):
-        super().__init__(param_list)
+    def __init__(self, param_list, **kwargs):
+        super().__init__(param_list, **kwargs)
 
 class Unit_Cell_Volume_Move(MC_Move):
-    def __init__(self, param_list):
-        super().__init__(param_list)
+    def __init__(self, param_list, **kwargs):
+        super().__init__(param_list, **kwargs)
 
 class Reflect_Move(MC_Move):
-    def __init__(self, param_list):
-        super().__init__(param_list)
+    def __init__(self, param_list, **kwargs):
+        super().__init__(param_list, **kwargs)
         
 class Atoms_Move(MC_Move):
     def __init__(self, param_list):
         super().__init__(param_list)
         self.n_move = int(param_list[2])
 
+class Internal_Torsion_Move(MC_Move):
+    """
+    MC Move class for internal torsion moves
+    
+    torsions are defined as the third param in the cspy.toml file.
+    They are expected to be defined as a string of atom labels (in 4's),
+    i.e. "a b c d ...", where a single torsion is the angle between d and 
+    the plane created by the previous three atoms
+    """
+
+    param_order = MC_Move.param_order + [
+        'torsion_atoms',
+        'substructure',
+        'dQnorm_threshold',
+    ]
+
+    def __init__(self, param_list, **kwargs):
+        super().__init__(param_list, **kwargs)
+        for i, value in enumerate(param_list):
+            param = Internal_Torsion_Move.param_order[i]
+            self.param_dict[param] = value
+        #for i, param in enumerate(Internal_Torsion_Move.param_order):
+        #    self.param_dict[param] = param_list[i] #need to fix this
+            
+        torsion_atoms = str(self.param_dict['torsion_atoms']).split() \
+                             if 'torsion_atoms' in self.param_dict else None 
+        substructure_atoms = str(self.param_dict['substructure']).split() \
+                             if 'substructure' in self.param_dict else None
+
+        if torsion_atoms is None or len(torsion_atoms) % 4 != 0:
+            raise TypeError('Must specify indices of 4 atoms involved torsion')
+        if substructure_atoms is None:
+            raise TypeError('Must specify indices of substructure for overlaying')
+
+        torsion_atoms = [ int(x) for x in torsion_atoms ]
+        self.torsion_atom_groups = [ torsion_atoms[x:x+4] for x in range(0, len(torsion_atoms), 4) ]
+        self.substructure = [ int(x) for x in substructure_atoms ]
+
+        LOG.debug(f'torsion atom groups: {self.torsion_atom_groups}')
+        self.dQnorm_threshold = float(self.param_dict.get('dQnorm_threshold', 1.0e-6))
 
 class MC:
     """Controller of MC move
@@ -170,30 +228,29 @@ class MC:
         Raises:
             ValueError: invalid input MC move information
         """
-        move_types = {
+        move_classes = {
             'tra': Translation_Move,
             'rot': Rotation_Move,
             'u_l': Unit_Cell_Length_Move,
             'u_a': Unit_Cell_Angle_Move,
             'vol': Unit_Cell_Volume_Move,
             'ref': Reflect_Move,
+            'torsion': Internal_Torsion_Move,
             'atoms': Atoms_Move,
         }
 
         moves = OrderedDict()
-        prob_tmp = 0.0
-        cut_tmp = 0.0
         for i_move in move_list:
             try:
                 type_tmp = str(i_move[0])
                 move_params = list(i_move[1:])
 
-                if not self.prob_s:
-                    move_params[0] = prob_tmp + float(move_params[0])
-
-                move_params[1] = float(move_params[1]) * cut_off_scale
-                
-                moves[type_tmp] = move_types[type_tmp](move_params)
+                move_cls = move_classes[type_tmp]
+                moves[type_tmp] = move_cls(
+                    move_params, 
+                    prob_s=self.prob_s, 
+                    cut_off_scale=cut_off_scale
+                )
 
             except ValueError:
                 raise ValueError(
@@ -278,6 +335,8 @@ class MC:
                 crys_new, rand = self.volume(crys_old)
             elif move == "ref":
                 crys_new, rand = self.reflect(crys_old)
+            elif move == "torsion":
+                crys_new, rand = self.internal_torsion(crys_old)
             elif move == "atoms":
                 crys_new, rand = self.atoms(crys_old)
             else:
@@ -390,6 +449,70 @@ class MC:
             move_frac = np.floor(cen_frac) * -1
             move = crystal.to_cartesian(move_frac)
             mol.positions += move
+
+
+    def internal_torsion(self, crystal):
+        """Internal torsion move
+
+        Rotation of specified torsion by random amount within cutoff
+        applied to all molecules in crystal
+
+        Args:
+            crystal: Crystal(core.models), crystal before MC move
+
+        Returns:
+            crystal: Crystal(core.models), crystal after MC move
+            rand: float, random number generated for move displacement
+        """
+
+        torsion = self.moves['torsion']
+        rand = random.random()
+        rand = (rand * 2) - 1
+        #angle = torsion.cutoff * np.pi / 180
+        angle = rand * (torsion.cutoff * np.pi / 180 )
+        torsion_atom_labels = random.choice(torsion.torsion_atom_groups)
+        LOG.debug('atom labels of chosen torsion: {}'.format(torsion_atom_labels))
+
+        mol = crystal.asym_mols()[0]
+        mol_str = mol.to_xyz_string()
+        #atom_label_ind = { x: i for i, x in enumerate(mol.labels) if x in torsion_atom_labels }
+
+        flex_mol = FlexMolecule()
+        flex_mol.init_from_xyz_str(init_str=mol_str)
+
+        #internals_list = ['_'.join([ str(atom_label_ind[x]) for x in torsion_atom_labels ]) ]
+        internals_list = ['_'.join([ str(x) for x in torsion_atom_labels ]) ]
+        factors = [ angle ]
+        try:
+            flex_mol.apply_mode_addition_in_internals(
+                factors=factors,
+                internals_list=internals_list,
+                nloops=100,
+                dQnormThr=torsion.dQnorm_threshold,
+                recompute_K=False,
+            )
+        except Exception as e:
+            LOG.info('torsion move failed on step {} with angle {}'.format(crystal.titl.split('-')[5],  angle))
+            LOG.info('flex move exception: %s', e)
+            return None, rand
+
+        flex_mol_str = ('\n').join(
+            [str(flex_mol.num_atoms()), 'perturbed_mol',] + flex_mol.xyz_string_form()
+        )
+        perturbed_mol = Molecule.from_xyz_string(flex_mol_str)
+
+        try:
+            new_crys = crystal.replace_molecules_by_substructure_overlay(
+                perturbed_mol,
+                torsion.substructure,
+            )
+            #new_crys = crystal.replace_molecules(perturbed_mol)
+        except Exception as e:
+            LOG.error("molecular replacement failed, trying new move")
+            LOG.error(e)
+            return None, rand
+
+        return new_crys, rand
 
 
     def translation(self, crystal):
@@ -778,6 +901,8 @@ class MC:
             dof["vol"] = 1
         if "ref" in types:
             dof["ref"] = 1
+        if "torsion" in types:
+            dof['torsion'] = len(self.moves['torsion'].torsion_atom_groups)
         if "atoms" in types:
             dof["atoms"] = self.num_atoms * 3
 

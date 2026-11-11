@@ -151,4 +151,3 @@ class DftbMinimizer:
     @property
     def input_summary(self):
         return self.last_input_contents
-

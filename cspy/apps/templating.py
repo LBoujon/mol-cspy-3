@@ -46,7 +46,7 @@ class TemplatingGenerator:
      out_db_name : str
         desired name (without the .db suffix) for the database of analogues
 
-     conn: bool
+     disconn: bool
         whether the maximum substructure to be identified must be able to be represented by a single connected graph
 
      bond_check: bool
@@ -60,7 +60,7 @@ class TemplatingGenerator:
         temp_mol: str,
         template_structures: str,
         out_db_name: str,
-        conn: bool,
+        disconn: bool,
         bond_check: bool) -> None:
         
 
@@ -68,7 +68,10 @@ class TemplatingGenerator:
         self.out_db_name = out_db_name 
         self.targ_mol = Molecule.load(targ_mol)
         self.temp_mol = Molecule.load(temp_mol)
-        self.conn = conn
+        if disconn:
+           self.conn = False
+        else:
+           self.conn = True
         self.bond_check = bond_check
         self.targ_name = targ_mol.split('.')[0]
 
@@ -272,7 +275,7 @@ class TemplatingGenerator:
                relief=self.relieve_clash(fresh_template,replaced,mols)
                if not relief[1]:#checking clash status after relief attempt
                   replaced=relief[0]
-                  name=switch_name + '_v' + str(case_count) + '.res'
+                  name=switch_name + '_' + str(case_count) + '.res'
                   write_ana_to_db(replaced,name,self.out_db_name,self.targ_name)
                else:
                   LOG.warning('Failure during construction and clash relief for %s version %d It is likely clashes could not be relieved. Skipping and continuing',switch_name,case_count)
@@ -393,24 +396,22 @@ def main():
     )
 
     parser.add_argument(
-    "--conn",
-    type=bool,
-    default=True,
-    help="Whether the substructure has to be connected"
+    "--disconn",
+    action='store_true',
+    help="allow substrcuture to be disconnected"
     )
     
     parser.add_argument(
     "--bond_check",
-    type=bool,
-    default=False,
-    help="Whether the substructure check should pay attention to bond type"
+    action='store_true',
+    help="make substructure check pay attention to bond type"
     )
 
     args = parser.parse_args()
 
     #Make analogues
     
-    Templater=TemplatingGenerator(args.targ_mol,args.temp_mol,args.template_structures,args.out_db_name,args.conn,args.bond_check)
+    Templater=TemplatingGenerator(args.targ_mol,args.temp_mol,args.template_structures,args.out_db_name,args.disconn,args.bond_check)
     Templater.run()
 
 

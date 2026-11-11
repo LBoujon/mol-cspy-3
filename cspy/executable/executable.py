@@ -174,6 +174,7 @@ class AbstractExecutable(ABC):
 
     def _run_raw_stdin(self, *args, **kwargs):
         """Run the calculation, may throw exceptions"""
+        LOG.info("Running calculation with timeout=%s seconds", self.timeout)
         self.resolve_dependencies()
         self.returncode = 130
         with Path(self.input_file).open() as inp:

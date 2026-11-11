@@ -1,6 +1,6 @@
 [project]
 name = "cspy"
-version = "3.1.1"
+version = "3.2.0"
 requires-python = ">=3.11, <3.12" # Very restrictive
 readme = "README.rst"
 description = "Crystal structure prediction using python"
@@ -29,6 +29,9 @@ authors = [
     {name = "Jack Yang"},
     {name = "Shiyue Yang"},
     {name = "Zhengtao Zhou"},
+    {name = "Stephanie M. H. Lue"},
+    {name = "Payam Kalhor"},
+    {name = "Sarah Madeira"},
 ]
 keywords=[
     "crystal structure prediction",
@@ -65,7 +68,7 @@ dependencies = [
     "msgpack>=1.1.0",
     "numpy>=1.24.1, <2.0.0",
     "paramiko>=3.5.1",
-    "pip>=25.0.01",
+    "pip>=26.2.2",
     "psutil>=7.0.0",
     "six>=1.17.0",
     "sympy>=1.13.3",
@@ -80,6 +83,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcsa = [
+    "cctbx-base==2025.11",
+]
 extras = [
     "openbabel>=3.1.1.1", # Requires installing open babel from http://openbabel.org/ or raises error on build
 ]
@@ -105,7 +111,7 @@ docs = [
     "sphinx_rtd_theme",
 ]
 all = [
-    "cspy[dev,test,nn,docs,disord]",
+    "cspy[dev,test,nn,docs,disord,mcsa]",
 ]
 full = [
     "cspy[extras,dev,test,nn,docs,disord]",
@@ -129,6 +135,8 @@ cspy-conf = "cspy.apps.conf:main"
 cspy-gplus = "cspy.apps.gplus:main"
 cspy-threshold-utils = "cspy.apps.threshold_utils:main"
 cspy-sauce = "cspy.apps.sauce:main"
+cspy-parameterise = "cspy.apps.parameterise:main"
+cspy-mcsa = "cspy.apps.mcsa:main"
 cspy-templating = "cspy.apps.templating:main"
 cspy-setup = "cspy.apps.setup:main"
 cspy-disord = "cspy.apps.disord:main"

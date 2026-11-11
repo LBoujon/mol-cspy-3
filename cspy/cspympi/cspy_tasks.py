@@ -308,6 +308,7 @@ class CSPyWorker(Worker):
             for id, item in enumerate(self.data["dbs"]):
                 db = CspDataStoreFlex(item + ".db")
                 elimit = self.data["min_energy"][id] + self.data["conf_energy_window"]
+  
                 # get the id of all conformations below elimit
                 ids = [
                     row[0]
@@ -323,7 +324,7 @@ class CSPyWorker(Worker):
                 for row in db.select(
                     "distorted_molecules",
                     ["id", "axes", "xyz_coordinates", "charges", "mults", "energy"],
-                    f'where id = "{choice}"',
+                    f"where id = '{choice}'",
                 ):
                     file_name = str(spacegroup) + "_" + str(seed) + "_" + row[0]
                     xyz_files += [file_name + ".xyz"]
@@ -422,7 +423,10 @@ class CSPyWorker(Worker):
             for fname in cleanup_files:
                 f = Path(fname)
                 if f.exists():
-                    f.unlink()
+                    try:
+                        f.unlink()
+                    except:
+                        LOG.error("File, %s disappeared before it could be unlinked", f)
 
     def worker_data_aut(self, seed : int) -> None:
         """Randomly (not quasi) selects an asymmetric unit from a dictionary

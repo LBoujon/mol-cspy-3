@@ -2330,11 +2330,7 @@ class Crystal:
         )
         return atoms
 
-    def single_point_with_mace(
-        self,
-        minimizer: Union["ASEMinimizer", None] = None,
-        **kwargs
-    ) -> None:
+    def single_point_with_mace(self, minimizer: Union["ASEMinimizer", None] = None, **kwargs) -> None:
         """Single point calculation on the structure using Mace pre-trained model.
 
         Args:
