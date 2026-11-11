@@ -369,3 +369,4 @@ class MinimizerFactory:
         return (
             f"<MinimizerFactory: kind='{self.kind}' required_args={self.required_args}>"
         )
+

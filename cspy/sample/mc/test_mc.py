@@ -67,7 +67,6 @@ class TestMCMove(TestCase):
             self.assertTrue(move_type in mc_tmp.moves)
             np.testing.assert_almost_equal(mc_tmp.moves[move_type].cutoff, move_params[1])
 
-
         mc_tmp = MC(self.MOVE_LIST, cut_off_scale=1.2)
         moves_refer = [
             ['tra', [0.2, 0.12]],

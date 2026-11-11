@@ -27,6 +27,16 @@ UNIQUE_STRUCTURES_SQL = (
     " on T.id = crystal.id "
 )
 
+MCSA_UNIQUES = (
+    "select crystal.*, minimization_step, "
+    "trial_number, minimization_time, metadata "
+    "from crystal join "
+    "(select distinct(id), minimization_step, "
+    "trial_number, minimization_time, metadata from trial_structure) T "
+    "on crystal.id = T.id "
+    "where T.minimization_step = (select max(minimization_step) from trial_structure) "
+)
+
 def write_structures_to_zip(filename, ids, structures):
     import zipfile
 
@@ -73,33 +83,42 @@ def main(sys_args=None):
         help="File type for compressed structures",
     )
     parser.add_argument(
+        "-mcsa",
+        "--dump-all-finals",
+        action="store_true",
+        default=False,
+        help="Dump all final steps of trajectories",
+    )
+    parser.add_argument(
         "-e",
         "--energy-range",
         nargs=2,
         default=[None, None],
-        help="Constrain plot to only structures with energy greater than value 1\
-              and less than value 2. Value should be float or None.",
+        help="Dump only structures with relative energy greater than value 1\
+              and less than value 2. Value should be float or None."
     )
     parser.add_argument(
         "-d",
         "--density-range",
         nargs=2,
         default=[None, None],
-        help="Constrain plot to only structures with density greater than value 1\
+        help="Dump only structures with density greater than value 1\
               and less than value 2. Value should be float or None.",
     )
     parser.add_argument(
         "-i",
         "--id",
+        nargs="*",
         type=str,
         default=None,
-        help="Dump structure matching provided ID.",
+        help="Dump structure matching provided IDs.",
     )
     parser.add_argument(
         "--spg",
+        nargs="*",
         type=int,
         default=None,
-        help="Dump structure matching provided space group number.",
+        help="Dump structure matching provided space group numbers.",
     )
     parser.add_argument("--parse-metadata", action="store_true", default=False)
     parser.add_argument(
@@ -109,7 +128,8 @@ def main(sys_args=None):
         "--copy-db", 
         action="store_true", 
         default=False, 
-        help="Use this option to copy structures within a specified energy window to a new database."
+        help="Use this option to copy structures to a new database. Either a relative energy range,\
+              density range and/or spacegroup/ID selections to copy must also be specified"
     )
     parser.add_argument(
         "--include-duplicates", 
@@ -147,13 +167,13 @@ def main(sys_args=None):
         LOG.info("Filtering to structures with density between %s and %s gcm^{3}.", args.density_range[0], args.density_range[1])
     if args.spg:
         LOG.info("Filtering to structures in spacegroup %s.", args.spg)
+    if args.id:
+        LOG.info("Filtering to structures in list of specified IDs")
 
     # copy structures from this db to another one
     if args.copy_db:
-        if args.id is not None:
-            LOG.error("Filtering by ID not supported with copy_db. Ignoring this.")
-
         new_dbname = dbname[:-3]
+        
         if args.energy_range[0]:
             new_dbname += "_" + str(args.energy_range[0]) + "-" + str(args.energy_range[1]) + "kJmol_window"
 
@@ -162,6 +182,9 @@ def main(sys_args=None):
 
         if args.spg is not None:
             new_dbname += "_spg" + str(args.spg)
+            
+        if args.id is not None:
+            new_dbname += "_selected_IDs"
 
         new_dbname += ".db"
 
@@ -169,7 +192,7 @@ def main(sys_args=None):
         db.copy_unique_structures_within_range(new_dbname, 
                                                energy_min=args.energy_range[0], energy_max=args.energy_range[1], 
                                                density_min=args.density_range[0], density_max=args.density_range[1], 
-                                               spacegroup=args.spg, include_duplicates=args.include_duplicates)
+                                               spacegroup=args.spg, include_duplicates=args.include_duplicates, structure_ids=args.id)
         
         db.close()
         
@@ -187,19 +210,20 @@ def main(sys_args=None):
             conditions.append(("crystal.density <= {} "
                                 ).format(args.density_range[1]))
         if args.spg is not None:
-            conditions.append(("crystal.spacegroup = {} "
-                                ).format(args.spg))
+            conditions.append(("crystal.spacegroup in (" + ",".join(["'" + str(spg) + "'" for spg in args.spg]) + ")"))
+
         if args.id is not None:
-            conditions.append(("crystal.id = \"{}\" "
-                                ).format(args.id))
+            conditions.append(("crystal.id in (" + ",".join(["'" + id + "'" for id in args.id]) + ")"))
 
         if conditions:
             property_range_sql = " where " + "and ".join(conditions)
         else:
             property_range_sql = ''
 
-        
-        if clustered and not args.include_duplicates:
+        if args.dump_all_finals:
+            query_text = MCSA_UNIQUES
+
+        elif clustered and not args.include_duplicates:
             query_text = UNIQUE_STRUCTURES_SQL + property_range_sql
         else:
             query_text = ALL_STRUCTURES_SQL + property_range_sql
@@ -245,3 +269,4 @@ def main(sys_args=None):
         structure_dispatch[structure_file.suffix](
             args.structure_output, dataframe["id"], structure_files
         )
+

@@ -254,8 +254,3 @@ class CompositeMinimizer:
 
             minimizers.append(factory(**step_conf))
         return cls(minimizers, minimizer_types, bondlength_cutoffs, kwargs.get("keep_files"))
-
-
-
-
-

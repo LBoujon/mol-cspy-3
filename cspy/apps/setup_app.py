@@ -840,6 +840,140 @@ def add_gaussian_arguments(parser: argparse.ArgumentParser) -> argparse.Argument
 
     return parser
 
+def add_orca_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Accepts an argparse parser and adds arguments to it
+    that relate to Orca.
+
+    Parameters
+    ----------
+    parser : argparse.ArgumentParser
+        argparse parser
+
+    Returns
+    -------
+    parser : argparse.ArgumentParser
+        argparse arguments.
+        argparse parser
+    """
+
+    parser.add_argument(
+        "-fun",
+        "--functional",
+        type=str,
+        help="Electronic structure functional for Orca calculation (a string passed verbatim into "\
+            "Orca input file, e.g. B3LYP, PBE0, PBE or B97-3c). Default is B97-3c",
+        default="B97-3c",
+    )
+    parser.add_argument(
+        "-dc",
+        "--dispersion_correction",
+        type=str,
+        help="Dispersion correction to use in each Orca run (e.g. D3BJ, D4, etc). Note that no dispersion correction needs to be specified if using B97-3c (already includesD3(BJ) dispersion, and geometric counterpoise correction). Default is None",
+        default=None,
+    )
+    parser.add_argument(
+        "-bas",
+        "--basis_set",
+        type=str,
+        help="Basis set to use in each Orca run (e.g. def2-SVP, def2-TZVP, 6-311G**, etc). Note that no basis set needs to be specified if using B97-3c (adapted def2-mTZVP basis is already part of the composite method). Default is None",
+        default=None,
+    )
+    parser.add_argument(
+        "-basfile",
+        "--basis_file",
+        type=str,
+        help="File contains the basis set information that are not standard in Orca",
+        default="",
+    )
+    parser.add_argument(
+        "-omem",
+        "--orca_memory",
+        type=str,
+        help="Memory to use per core in each Orca run. Default is 4GB.",
+        default="4GB",
+    )
+    parser.add_argument(
+        "-ocpu",
+        "--orca_cpus",
+        type=int,
+        help="Number of cpus to use for each Orca calculation. Default is 1.",
+        default="1",
+    )
+    parser.add_argument(
+        "--chelpg",
+        action="store_true",
+        help="Use CHelpG to calculate partial charges ",
+        default=False,
+    )
+    parser.add_argument(
+    "-cpcm",
+    "--conductor_polarizable_continuum",
+    action="store_true",
+    help="Implicit solvation model to use (e.g. CPCM, SDM, COSMO, IEFPCM, etc.). Default is conductor-like polarizable continuum model (CPCM).",
+    )
+    parser.add_argument(
+    "-eps",
+        "--dielectric_constant",
+        type=float,
+        default=3.0,
+        metavar="EPSILON",
+        help="Dielectric constant for Polarizable Continuum (default: 3.0).",
+    )
+    parser.add_argument(
+        "-oopt",
+        "--orca_opt",
+        type=str,
+        help="Options within Orca optimisation (e.g. TightOpt, VeryTightOpt, TightSCF, etc). Default is Opt.",
+        default="Opt",
+    )
+    parser.add_argument(
+        "--freq",
+        nargs="?",
+        const="Freq",
+        default=None,
+        choices=("Freq", "NumFreq"),
+        help=(
+            "Calculate frequencies. Use --freq for analytic frequencies or "
+            "--freq NumFreq for numerical frequencies."
+        ),
+    )
+    parser.add_argument(
+        "--additional_args",
+        type=str,
+        help="Additional arguments for Orca",
+        default="",
+    )
+    parser.add_argument(
+        "--set_molecular_states",
+        type=str,
+        default=None,
+        help=(
+            "Charge and spin multiplicity for each molecule. For example, "
+            "'0,1 0,3 -1,1' specifies a neutral singlet, neutral triplet and "
+            "anionic singlet."
+        ),
+    )
+
+    rerun = parser.add_mutually_exclusive_group()
+
+    rerun.add_argument(
+        "--force_rerun",
+        action="store_true",
+        dest="force_rerun",
+        help="Force ORCA calculations to be rerun.",
+    )
+
+    rerun.add_argument(
+        "--no-force_rerun",
+        action="store_false",
+        dest="force_rerun",
+        help="Reuse existing completed calculations.",
+    )
+
+    parser.set_defaults(force_rerun=True)
+
+    return parser
+
 def remove_argument(parser: argparse.ArgumentParser, arg: str):
     """
     When provided a parser and the name of an argument, the argument
@@ -935,10 +1069,11 @@ class CspyApp:
         self.worker_data['charges'] = None
         self.worker_data['multipoles'] = None
         self.worker_data['axis'] = None
+        if self.args.xyz_files:
+            self.default_name = generate_combined_name(self.args.xyz_files)
+
         if configure_electrostatics:
-            if self.args.xyz_files:
-                self.default_name = generate_combined_name(self.args.xyz_files)
-            else:
+            if not self.args.xyz_files:
                 self.default_name = "reopt_structures"
 
             if self.use_dmacrys:

@@ -145,7 +145,7 @@ class XtbMinimizer:
                 for line in f:
                     input_contents += ("\n{}".format(line.split("\n")[0]))
             input_contents += ("\n$end")
-        # LOG.debug("Input contents:\n%s", input_contents)
+        LOG.debug("Input contents:\n%s", input_contents)
         result = None
         with TemporaryDirectory(prefix="/dev/shm/") as tmpdirname:
             exe = Xtb(

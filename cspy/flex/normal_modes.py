@@ -8,6 +8,7 @@ import scipy
 
 from cspy.flex.listmath import list3subtract
 
+
 logger = logging.getLogger('molecule_comparisons.normal_modes')
 
 NormalModeDisplacement = namedtuple('NormalModeDisplacement',

@@ -64,6 +64,7 @@ GAUSSIAN_EXEC = which("g09")
 FORMCHK_EXEC = which("formchk")
 PMIN_EXEC = which("pmin")
 DFTB_EXEC = which ("dftb+")
+ORCA_EXEC = which("orca")
 
 EXECUTABLES = {
     "compack": COMPACK_EXEC,
@@ -77,6 +78,7 @@ EXECUTABLES = {
     "formchk": FORMCHK_EXEC,
     "pmin": PMIN_EXEC,
     "dftb": DFTB_EXEC,
+    "orca": ORCA_EXEC,
 }
 
 if __name__ == "__main__":

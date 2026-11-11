@@ -8,7 +8,8 @@ from .pmin import Pmin
 from .platon import Platon
 from .mulfit import Mulfit
 from .dftb import Dftb
+from .obabel import Obabel
 from .executable import run_subprocess, AbstractExecutable, ReturnCodeError
 from subprocess import TimeoutExpired, CalledProcessError, PIPE
 
-__all__ = ["Compack", "Gaussian", "Mulfit", "Neighcrys", "Dmacrys", "Platon", "Pmin", "Dftb"]
+__all__ = ["Compack", "Gaussian", "Mulfit", "Neighcrys", "Dmacrys", "Platon", "Pmin", "Dftb", "Obabel"]
