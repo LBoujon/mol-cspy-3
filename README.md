@@ -82,9 +82,13 @@ This project is made possible by the following contributors:
 - Joseph Glover
 - Roohollah Hafizi
 - Jay Johal
+- Payam Kalhor
+- Stephanie Lue
+- Sarah Madeira
 - Jennie Martin
 - David P. McMahon
 - Jonas Nyman
+- Anthony Payne
 - Pedro Juan Royo
 - Peter R. Spackman
 - Christopher R. Taylor
