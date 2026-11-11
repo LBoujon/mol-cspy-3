@@ -1,7 +1,8 @@
 # Change Log
 
 All notable changes to this project will be documented in this file.
-
+## [3.2.1] - 11/11/2026
+- Updated author list in README and CITATION files and corrected version numbers
 ## [3.2.0] - 04/11/2026
 - Introduced Monte Carlo Simulated Annealing via the new app, cspy-mcsa
     - Enables experimental information, including PXRD/structure-factor data and unit-cell parameters, to guide the configurational search.
