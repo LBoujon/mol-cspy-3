@@ -175,7 +175,7 @@ class ReoptimizationManager:
         if name not in self.structures.keys():
             return
         LOG.info("Pruning structures found in database: %s", filename)
-        complete_ids = {"-".join(x.id.split("-")[:4]): i for i, x in enumerate(self.structures[name])}
+        complete_ids = {x.id: i for i, x in enumerate(self.structures[name])}
         to_remove = set()
         if self.restart_minimize:
             chosen_step = self.original_minimization_step
@@ -185,7 +185,7 @@ class ReoptimizationManager:
             "select id, trial_number from trial_structure where minimization_step={}"
             .format(chosen_step)
         ):
-            crystal_id = "-".join(crystal_id.split("-")[:4])
+            crystal_id = "-".join(crystal_id.split("-")[:-2])
             if crystal_id in complete_ids:
                 to_remove.add(complete_ids[crystal_id])
         for idx in sorted(to_remove, reverse=True):

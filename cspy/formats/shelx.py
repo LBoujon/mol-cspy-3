@@ -145,3 +145,4 @@ def to_res_contents(data):
                     continue
             sections.append(SHELX_FORMATTERS[key](data[key]))
     return "\n".join(sections)
+

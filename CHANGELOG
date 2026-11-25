@@ -1,6 +1,25 @@
 # Change Log
 
 All notable changes to this project will be documented in this file.
+## [3.2.1] - 11/11/2026
+- Updated author list in README and CITATION files and corrected version numbers
+## [3.2.0] - 04/11/2026
+- Introduced Monte Carlo Simulated Annealing via the new app, cspy-mcsa
+    - Enables experimental information, including PXRD/structure-factor data and unit-cell parameters, to guide the configurational search.
+    - Incorporates experimental constraints into the structure-search process through a pseudo-energy bias.
+- Several updates for cspy-moldis
+    - Fixed bug that caused moldis to return undistorted molecules when multiple molecules were provided
+    - Improved overall error handling
+    - Improved verbosity by summarising contents of conformer databases at the end of a run
+    - Improved efficiency by skipping DFT for duplicate distortions
+    - Fixed bug causing moldis to run on .fchk files that weren't aligned to the NEIGHCRYS axis
+    - Added support for orca to moldis
+    - Added option to perform constrained geometry optimisatons during moldis
+    - Addition option to only perform gdma for conformations below cutoff energy
+- Fixed various minor bugs in templating
+- Fixed bug preventing cspy-clg from running
+- Fixed bug which preventing cspy-reoptimize from running on certain crystal ids
+- Improved flexibility/utility for cspy-db dump and cspy-db build
 
 ## [Unreleased]
 - Added coupled molecular DOF scans for collective motions, including

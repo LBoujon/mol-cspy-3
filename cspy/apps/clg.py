@@ -76,6 +76,7 @@ def main():
     default_name = app.default_name
     spacegroup_sampling = initialize_spacegroups(app)
     for sg, num_structures in spacegroup_sampling.items():
+        LOG.info("Generating %d crystal structures in space group %d", num_structures, sg)
         zip_name = f"{default_name}_{sg}.zip"
         start_time = time.time()
         mols = [Molecule.load(x) for x in args.xyz_files]

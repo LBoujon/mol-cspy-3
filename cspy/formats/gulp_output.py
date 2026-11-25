@@ -118,3 +118,4 @@ class GulpOutput:
     @classmethod
     def from_file(cls, filename):
         return cls(Path(filename).read_text())
+

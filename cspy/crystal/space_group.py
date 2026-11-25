@@ -331,3 +331,4 @@ class SpaceGroup:
         else:
             sgdata = SG_FROM_SYMOPS[encoded]
             return SpaceGroup(sgdata.number, choice=sgdata.choice)
+

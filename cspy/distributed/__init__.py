@@ -3,10 +3,11 @@
 from importlib import import_module
 
 
-__all__ = ["AUTCSP", "QuasiRandomCSP"]
+__all__ = ["AUTCSP", "MCSA", "QuasiRandomCSP"]
 
 _EXPORTS = {
     "QuasiRandomCSP": ("cspy.distributed.csp_manager", "QuasiRandomCSP"),
+    "MCSA": ("cspy.distributed.mcsa_manager", "MCSA"),
     "AUTCSP": ("cspy.distributed.aut_manager", "AUTCSP"),
 }
 

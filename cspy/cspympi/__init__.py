@@ -6,6 +6,7 @@ from importlib import import_module
 __all__ = [
     "CSPyTaskTag",
     "CSPyWorker",
+    "MCSAWorker",
     "Master",
     "ReoptTaskTag",
     "ReoptWorker",
@@ -21,6 +22,7 @@ _EXPORTS = {
     "CSPyTaskTag": ("cspy.cspympi.cspy_tasks", "CSPyTaskTag"),
     "ReoptWorker": ("cspy.cspympi.reopt_tasks", "ReoptWorker"),
     "ReoptTaskTag": ("cspy.cspympi.reopt_tasks", "ReoptTaskTag"),
+    "MCSAWorker": ("cspy.cspympi.mcsa_tasks", "MCSAWorker"),
 }
 
 
