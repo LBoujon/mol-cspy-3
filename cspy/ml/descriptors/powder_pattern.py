@@ -89,7 +89,7 @@ class PowderPattern:
                 return None
 
         tt_max = two_theta_range[1]
-        args = ["-o", "-Q{:d}".format(tt_max)]
+        args = ["-o", "-Q{:d}".format(int(np.ceil(tt_max)))]
         if wavelength:
             args += ["-{:s}".format(wavelength)]
         if working_directory is None:
@@ -107,8 +107,13 @@ class PowderPattern:
             LOG.error("Output contents\n%s", exe.output_contents)
             return None
         x = PowderSietronics(cpi_contents)
+        # Platon always starts the profile at its own 2theta origin (0 deg), so
+        # crop to the requested range instead of relabelling the whole profile
+        step = x.two_theta[1] - x.two_theta[0]
+        tt = x.two_theta[0] + step * np.arange(len(x.intensities))
+        keep = tt >= two_theta_range[0] - 0.5 * step
         return PowderPattern(
-            x.intensities, two_theta_range=two_theta_range, separation=separation
+            x.intensities[keep], two_theta_range=two_theta_range, separation=separation
         )
 
     @classmethod
