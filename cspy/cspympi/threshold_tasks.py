@@ -13,7 +13,6 @@ from cspy.minimize import GulpMinimizer
 from cspy.minimize import single_point_evaluation
 from cspy.ml.descriptors import calculate_crystal_powder_pattern
 from cspy.minimize import dftb_calculator
-from cspy.minimize import gulp_calculator
 from cspy.ml.descriptors import PowderPattern
 from cspy.sample.mc.mc_change import MC
 from .worker import Worker, WorkerCommTag
@@ -197,12 +196,13 @@ class ThresholdWorker(Worker):
         check_spe = self.data["check_single_point_energy"]
         configure(minimization_settings)
 
-        if self.data['mc']['spe_kind'] == 'dftb':
+        # spe_kind is only set when requested explicitly; otherwise keep DMACRYS
+        if self.data['mc'].get('spe_kind') == 'dftb':
             minimizer = CompositeMinimizer.from_defaults(
                 bondlength_cutoffs=bondlength_cutoffs
             )
 
-        if self.data['mc']['spe_kind'] == 'gulp':
+        elif self.data['mc'].get('spe_kind') == 'gulp':
             minimizer = CompositeMinimizer.from_defaults(
                 bondlength_cutoffs=bondlength_cutoffs
             )
@@ -554,7 +554,7 @@ class ThresholdWorker(Worker):
     
         time1 = time.time()
         structure = Crystal.from_shelx_string(structure.file_content)
-        kind = self.data['mc']['spe_kind']
+        kind = self.data['mc'].get('spe_kind')
 
         if kind is None or kind.lower() == 'dmacrys':
             electrostatics = DistributedMultipoles.from_dma_string(self.data["electrostatics"])
@@ -577,6 +577,8 @@ class ThresholdWorker(Worker):
                 density = None
 
         elif kind == 'gulp':
+            # gulp_calculator is not defined in cspy.minimize (3.2.1); import here so only this path fails
+            from cspy.minimize import gulp_calculator
             try: # should put error catching in the gulp code if unable to calculate energy, like dmacrys
                 result = gulp_calculator(structure, single_point=True)
                 energy = (float(result.properties['lattice_energy'])) / len(result.unit_cell_molecules())

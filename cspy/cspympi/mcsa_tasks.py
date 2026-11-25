@@ -9,6 +9,7 @@ from cspy.crystal.generate_crystal import CrystalGenerator
 from cspy.db.key import CspDatabaseId
 from cspy.ml.descriptors import PowderPattern
 from cspy.minimize import GulpMinimizer
+from cspy.minimize import dftb_calculator
 from cspy.db import CspDataStore
 from cspy.sample.mc.mc_change import MC
 from cspy.db.clustering_loops import cdtw_distance
@@ -563,7 +564,7 @@ class MCSAWorker(Worker):
                         pseudo_energy, Lattice_energy, density, diffraction_differecne, distance_cdtw, mtime = self.evaluate_pseudo(structure, self.step_bw[0], reuse_quaternion=False)
                 except:
                     LOG.info("Could not calculate pseudoenergy of initial structure.")
-                    return CSPyTaskTag.OPT, (True, empty), time.time() - t1
+                    raise
             else:
                 structure_id = CspDatabaseId.from_components(name, self.task_name, sg, trial_number, 0)
                 res = structure.to_shelx_string(titl=structure_id)
