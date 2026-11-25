@@ -422,11 +422,12 @@ class MCSAWorker(Worker):
         initial_temperature = mc_keywords.get('initial_temperature')
         final_temperature = mc_keywords.get('final_temperature')
         self.energy_evaluation = mc_keywords.get('spe_kind')
-        self.ENG_coefficient = float(mc_keywords.get('ENG_coefficient'))
-        self.similarity_coefficient = float(mc_keywords.get('similarity_coefficient'))
-        self.PXRD_coefficient = float(mc_keywords.get('PXRD_coefficient'))
-        self.diffraction_overlap_coefficient = float(mc_keywords.get('diffraction_overlap_coefficient'))
-        self.NMR_coefficient = float(mc_keywords.get('NMR_coefficient'))
+        # coefficients missing from cspy.toml are None; treat them as disabled terms
+        self.ENG_coefficient = float(mc_keywords.get('ENG_coefficient') or 0.0)
+        self.similarity_coefficient = float(mc_keywords.get('similarity_coefficient') or 0.0)
+        self.PXRD_coefficient = float(mc_keywords.get('PXRD_coefficient') or 0.0)
+        self.diffraction_overlap_coefficient = float(mc_keywords.get('diffraction_overlap_coefficient') or 0.0)
+        self.NMR_coefficient = float(mc_keywords.get('NMR_coefficient') or 0.0)
         self.pressure = float(mc_keywords.get('pressure'))
         molecules = [Molecule.from_xyz_string(x) for x in self.data["asymmetric_unit"]]
         reject_count_limit = int(mc_keywords.get('reject_count_limit')) # Number of maximum rejections before giving up on step.

@@ -35,11 +35,12 @@ LOG = logging.getLogger(__name__)
 
 spe_kind = CONFIG.get('mc').get('spe_kind')
 mc_steps = CONFIG.get('mc').get('num_steps')
-alpha = CONFIG.get('mc').get('ENG_coefficient')
-beta = CONFIG.get('mc').get('PXRD_coefficient')
-gamma = CONFIG.get('mc').get('NMR_coefficient')
-delta = CONFIG.get('mc').get('similarity_coefficient')
-epsilon = CONFIG.get('mc').get('diffraction_overlap_coefficient')
+# coefficients missing from cspy.toml are None; treat them as disabled terms
+alpha = CONFIG.get('mc').get('ENG_coefficient') or 0.0
+beta = CONFIG.get('mc').get('PXRD_coefficient') or 0.0
+gamma = CONFIG.get('mc').get('NMR_coefficient') or 0.0
+delta = CONFIG.get('mc').get('similarity_coefficient') or 0.0
+epsilon = CONFIG.get('mc').get('diffraction_overlap_coefficient') or 0.0
 
 def generate_conformers(input, minimise=True):
     # Generate .mol file with Obabel for input to RDKit
@@ -331,6 +332,8 @@ def main():
             new_tt_range = None
             new_sep = None
 
+        # defaults so a failed or skipped NMR setup cannot leave these unbound
+        target_nmr = X_train = ftr_inds_train = n_train = W = soap = zeta = y_offset = y_std = None
         if args.nmr_data:
             LOG.error("From NMR data not yet implemented.")
             target_nmr = None
