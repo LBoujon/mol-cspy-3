@@ -43,6 +43,11 @@ delta = CONFIG.get('mc').get('similarity_coefficient') or 0.0
 epsilon = CONFIG.get('mc').get('diffraction_overlap_coefficient') or 0.0
 
 def generate_conformers(input, minimise=True):
+    # Rigid-molecule searches should keep the supplied geometry (e.g. the
+    # conformer of an existing landscape) instead of an RDKit/MMFF re-embedding
+    if CONFIG.get('mc').get('use_input_conformer'):
+        LOG.info("Using the input geometry of %s as the only conformer", input)
+        return [Molecule.load(input)]
     # Generate .mol file with Obabel for input to RDKit
     from cspy.executable.obabel import Obabel
     ident=input.split(".")[0]
