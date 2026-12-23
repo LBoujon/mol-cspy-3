@@ -21,6 +21,7 @@ from cspy.flex.listmath import (
     quaternion_rotatn,
     rotation_by_q,
 )
+from cspy.chem import Molecule
 from collections import OrderedDict
 import re
 import math
@@ -38,9 +39,13 @@ from cspy.apps.dma import (
     generate_combined_name,
     generate_combined_res,
     generate_multipoles,
+    run_g09,
 )
+from cspy.minimize.orca_minimizer import OrcaMinimizer, find_energies
 from typing import Any, List, Union, Tuple
 import traceback
+
+from cspy.util.constants import HA2KJ_PER_MOL
 
 LOG = logging.getLogger(__name__)
 
@@ -800,6 +805,61 @@ class FlexMolecule:
                 conn[B[0]][A[0]] = 0
         return conn
 
+    def find_intramolecular_clashes(
+        self,
+        bond_keys: List[Tuple],
+        angle_keys: List[Tuple],
+        scale: float = 0.60,
+    ) -> List[Tuple]:
+        """Find severe non-bonded intramolecular steric clashes.
+
+        The reference molecular topology is supplied explicitly so that the
+        distorted geometry is not allowed to redefine which atom pairs are
+        considered bonded. 1-2 and 1-3 pairs are excluded. Only 1-4 and above are checked.
+
+        A pair is considered clashing when::
+
+            distance < scale * (vdw_radius_i + vdw_radius_j)
+
+        Args:
+            bond_keys (List[Tuple]): Bond keys from the undistorted molecule.
+            angle_keys (List[Tuple]): Angle keys from the undistorted molecule.
+            scale (float, optional): Fraction of the summed van der Waals
+                radii used as the hard-clash threshold. Defaults to 0.60.
+
+        Returns:
+            List[Tuple]: ``(i, j, distance, cutoff, ratio)`` for each clash,
+            where ``ratio = distance / (vdw_i + vdw_j)``.
+        """
+        from itertools import combinations
+
+        if scale <= 0.0:
+            raise ValueError("vdW clash scale must be greater than zero")
+
+        excluded_pairs = {
+            tuple(sorted((int(i), int(j)))) for i, j in bond_keys
+        }
+        excluded_pairs.update(
+            tuple(sorted((int(i), int(k)))) for i, _, k in angle_keys
+        )
+
+        clashes = []
+        for i, j in combinations(range(self.num_atoms()), 2):
+            if (i, j) in excluded_pairs:
+                continue
+
+            atom_i = self.atoms[i]
+            atom_j = self.atoms[j]
+            distance = atom_i.distance_to(atom_j)
+            vdw_sum = atom_i.VdW_radius() + atom_j.VdW_radius()
+            cutoff = scale * vdw_sum
+            ratio = distance / vdw_sum
+
+            if distance < cutoff:
+                clashes.append((i, j, distance, cutoff, ratio))
+
+        return clashes
+
     def xyz_form(
         self,
         use_offsets: bool = True,
@@ -944,6 +1004,27 @@ class FlexMolecule:
             lines.append(line)
         return "\n".join(lines)
 
+    def xyz_string(
+        self,
+        use_offsets: bool = True,
+        comment: str = "comment line",
+        retyped_labels: bool = False,
+    ) -> None:
+        """Returns molecule as an xyz string
+
+        Args:
+            use_offsets (bool, optional): Whether to use offsets to rotate/translate atoms using rot_trans_xyz function. Defaults to True
+            comment (str, optional): A string for the XYZ comment line on line 2. Defaults to "comment line".
+            retyped_labels (bool, optional): Whether to use the retyped labels of each atom. Defaults to False.
+        """
+
+        xyz_string_form = self.xyz_string_form(use_offsets, retyped_labels=retyped_labels)
+        xyz_string_form.insert(0, comment)
+        xyz_string_form.insert(0, str(self.num_atoms()))
+        xyz_string = '\n'.join(xyz_string_form)
+
+        return xyz_string
+
     def xyz_print_to_file(
         self,
         filename: str,
@@ -959,13 +1040,15 @@ class FlexMolecule:
             comment (str, optional): A string for the XYZ comment line on line 2. Defaults to "comment line".
             retyped_labels (bool, optional): Whether to use the retyped labels of each atom. Defaults to False.
         """
+
+        xyz_string = self.xyz_string(use_offsets=use_offsets, comment=comment, retyped_labels=retyped_labels)
         with open(filename, "w+") as f:
-            f.write(str(self.num_atoms()) + "\n")
-            f.write(comment + "\n")
-            for line in self.xyz_string_form(
-                use_offsets, retyped_labels=retyped_labels
-            ):
-                f.write(line + "\n")
+            f.writelines(xyz_string)
+
+    def to_rigid_molecule(self):
+        xyz_string = self.xyz_string()
+
+        return Molecule.from_xyz_string(xyz_string)
 
     def add_atom(self, atom: "FlexAtom") -> None:
         """Add an atom to the molecule
@@ -1690,16 +1773,25 @@ class FlexMolecule:
                     [tuple(map(int, k.split("_"))) for k in i.split(":")]
                     for i in internals_list
                 ]
+
+                # Track whether each requested internal coordinate actually
+                # matches a primitive internal in this molecule. If it does
+                # not, silently returning would run the QM calculation on an
+                # undistorted geometry.
+                matched_internals = [False] * len(internals_list)
+
                 for i in range(0, len(o_bond_keys)):
                     for f_index, int_set in enumerate(internals_list):
                         for internal in int_set:
                             if len(internal) != 2:
                                 continue
                             if all_keys[i] == internal:
+                                matched_internals[f_index] = True
                                 if not add_factors:
                                     qT[i] = 0.0
                                 qT[i] = qT[i] + factors[f_index]
                             elif all_keys[i] == tuple(reversed(internal)):
+                                matched_internals[f_index] = True
                                 if not add_factors:
                                     qT[i] = 0.0
                                 qT[i] = qT[i] + factors[f_index]
@@ -1711,11 +1803,13 @@ class FlexMolecule:
                                 continue
                             # print internal, all_keys[i]
                             if all_keys[i] == internal:
+                                matched_internals[f_index] = True
                                 # print 'Match'
                                 if not add_factors:
                                     qT[i] = 0.0
                                 qT[i] = qT[i] + factors[f_index]
                             elif all_keys[i] == tuple(reversed(internal)):
+                                matched_internals[f_index] = True
                                 # print 'Match Reverse'
                                 if not add_factors:
                                     qT[i] = 0.0
@@ -1736,6 +1830,7 @@ class FlexMolecule:
                             if len(internal) != 4:
                                 continue
                             if all_keys[i][kmn:kmx] == internal[kmn:kmx]:
+                                matched_internals[f_index] = True
                                 if not add_factors:
                                     qT[i] = 0.0
                                 qT[i] = qT[i] + factors[f_index]
@@ -1743,9 +1838,24 @@ class FlexMolecule:
                                 all_keys[i][kmn:kmx]
                                 == tuple(reversed(internal))[kmn:kmx]
                             ):
+                                matched_internals[f_index] = True
                                 if not add_factors:
                                     qT[i] = 0.0
                                 qT[i] = qT[i] + factors[f_index]
+
+                unmatched = [
+                    original
+                    for original, matched in zip(internals_list, matched_internals)
+                    if not matched
+                ]
+                if unmatched:
+                    raise CSPyException(
+                        "Requested internal coordinate(s) could not be applied: "
+                        + ", ".join(
+                            ":".join("_".join(map(str, item)) for item in group)
+                            for group in unmatched
+                        )
+                    )
 
                 dq = qT - q
                 dQ = np.dot(K, dq)
@@ -1973,6 +2083,8 @@ class FlexMolecule:
         Returns:
             List: A list of Internals
         """
+        scan_dofs = list(scan_dofs)
+
         c = 'coord'
         n = 'n_steps'
         s = 'step_size'
@@ -1999,7 +2111,10 @@ class FlexMolecule:
 
     @staticmethod
     def make_sobol_points_of_internals(
-        internals: List[Internal], npoints: int, starting_seed: int = 1
+        internals: List[Internal],
+        npoints: int,
+        starting_seed: int = 1,
+        coupled: bool = False,
     ) -> List:
         """Creates a series of scan points for internal coordinates based on the Sobol method
 
@@ -2007,19 +2122,22 @@ class FlexMolecule:
             internals (List[Internals]): A list of Internals
             npoints (_type_): The number of sobol points
             starting_seed (int, optional): The initial seed number. Defaults to 1.
+            coupled (bool, optional): Make every internal share one Sobol
+                coordinate. Defaults to False.
 
         Returns:
             List: A list of scan points
         """
-        ndim = len(internals)
+        ndim = 1 if coupled else len(internals)
         seed = starting_seed
         scan_points = []
         for n in range(npoints):
             vec = sobol_vector(seed, ndim)
             seed += 1
             scan_point = []
-            for i, v in enumerate(vec):
-                inter = internals[i].copy()
+            for i, internal in enumerate(internals):
+                v = vec[0] if coupled else vec[i]
+                inter = internal.copy()
                 # ``number_of_steps`` is the number of grid points, whose step
                 # indices run from zero to number_of_steps - 1.  Scale the
                 # Sobol coordinate over that same full interval rather than
@@ -2030,11 +2148,15 @@ class FlexMolecule:
         return scan_points
 
     @staticmethod
-    def make_combination_of_internal_steps(internals: List) -> List:
+    def make_combination_of_internal_steps(
+        internals: List[Internal], coupled: bool = False
+    ) -> List:
         """Create a combination of scan steps from a list of internal coordinates
 
         Args:
             internals (List): A list of Internals
+            coupled (bool, optional): Advance every internal using the same
+                scan index instead of constructing a Cartesian product.
 
         Returns:
             List: A list containing the combination of scan points
@@ -2046,7 +2168,15 @@ class FlexMolecule:
             tails = perm(alist[1:])
             return [[item] + p for item in alist[0] for p in tails]
 
-        n_points = [x.n_points for x in internals]
+        if coupled:
+            n_points = {internal.n_points for internal in internals}
+            if len(n_points) != 1:
+                raise ValueError(
+                    "Coupled grid scan DOFs must have the same number of steps"
+                )
+            scans = [internal.scan_internals() for internal in internals]
+            return [list(point) for point in zip(*scans)]
+
         scan_points = perm([x.scan_internals() for x in internals])
         return scan_points
 
@@ -2061,217 +2191,451 @@ class FlexMolecule:
             if f.exists():
                 f.unlink()
 
-    def gaussian_scan(
+    def electronic_structure_scan(
         self,
-        internals: List,
-        comm: Any,
-        filename_prefix: str = "scan",
-        gaussian_args: dict = {},
-        method: str = "B3LYP",
-        charges: str = "0",
-        potential: str = "F",
-        multiplicities: str = "1",
-        basis_set: str = "6-311G**",
-        foreshorten_hydrogens: Union[None, float] = None,
-        sobol_points: int = 0,
-        constraints: Union[None, List] = None,
-        redundant: Union[None, str] = None,
-    ) -> None:
-        """Generates a series of molecular conformations by applying distortions to a set of specified internal coordinates.
-        Energies of each conformer are evaluated using Gaussian and stored into a molecular SQL database.
+        internals,
+        comm,
+        filename_prefix="scan",
+        backend="gaussian",
+        gaussian_args=None,
+        orca_args=None,
+        method="B3LYP",
+        charges="0",
+        potential="F",
+        multiplicities="1",
+        basis_set="6-311G**",
+        foreshorten_hydrogens=None,
+        sobol_points=0,
+        coupled_scan_dofs=False,
+        constraints=None,
+        redundant=None,
+        multipole_energy_window=None,
+        multipole_method=None,
+        multipole_basis_set=None,
+        vdw_clash_scale=0.60,
+    ):
+        """Two-phase scan: electronic energies first, filtered GDMA second.
 
-        Args:
-            internals (List): A List of internals to scan
-            comm (MPI.COMM_WORLD): An MPI.COMM_WORLD communicator usually passed from cspy.apps.mol_dis
-            filename_prefix (str, optional): A prefix to use for new files. Defaults to "scan".
-            gaussian_args (dict, optional): A dictionary of arguments to pass to Gaussian. Defaults to {}.
-            method (str, optional): The method to employ during the Gaussian single-point energy calculation. Defaults to "B3LYP".
-            charges (str, optional): The charge of the molecule which can be passed to Gaussian. Defaults to "0".
-            potential (str, optional): The potential type to be used in the flexible-molecule CSP. Can take values of eithe 'F' for FIT or 'W' for Williams type potentials. Defaults to "F".
-            multiplicities (str, optional): The multiplicity of the molecule which can be passed to Gaussian.. Defaults to "1".
-            basis_set (str, optional): The basis set to employ during the Gaussian single-point energy calculation. Defaults to "6-311G**".
-            foreshorten_hydrogens (Union[None,float], optional): Amount to foreshorten hydrogen positions by. Usually set to None for FIT potentials and 0.1 for Williams potentials. Defaults to None.
-            sobol_points (int, optional): The number of points to use for generating the sobol grid. Defaults to 0.
-            constraints (Union[None, List], optional): Constraints for a constrained gaussian calculation. ['1 2 3', '5 6 7 8', '9'] would lead to the fixing of the angle between" \
-                                                    "atoms 1,2, and 3, the dihedral angle between atoms 5, 6, 7 and 8, and the atomic position of atom '9'."
-            redundant (Union[None, str], optional): Constraints mandatory option for Gaussian calc; It should be opt=ModRedundant. Defaults to None.
+        ``multipole_energy_window`` is in kJ mol-1 relative to the global
+        minimum across all MPI ranks. For an ORCA scan, a Gaussian single point
+        is performed only for selected conformers to create the FCHK required
+        by GDMA; the stored conformer energy remains the ORCA energy.
+        ``coupled_scan_dofs`` advances all scan DOFs with a shared coordinate.
         """
-        Ha2kjmol = 2625.5002
+        gaussian_args = dict(gaussian_args or {})
+        orca_args = dict(orca_args or {})
+        constraints = list(constraints or [])
         rank = comm.Get_rank()
         nprocs = comm.Get_size()
+
+        if multipole_energy_window is not None and multipole_energy_window < 0:
+            raise ValueError("multipole_energy_window must be non-negative")
+
+        if multipole_method is None:
+            multipole_method = method if backend == "gaussian" else "B3LYP"
+        if multipole_basis_set is None:
+            multipole_basis_set = (
+                basis_set if backend == "gaussian" else "6-311G**"
+            )
 
         if rank == 0:
             db_path = Path(filename_prefix + "_flex.db")
             exists_db = db_path.exists()
+            existing_min_kjmol = math.inf
             if exists_db:
-                db = CspDataStoreFlex(filename_prefix + "_flex.db")
+                db = CspDataStoreFlex(str(db_path))
                 conformations = [
                     row[0] for row in db.select("distorted_molecules", ["id"])
                 ]
+                minima = list(
+                    db.select("distorted_molecules", ["min(energy)"])
+                )
+                if minima and minima[0][0] is not None:
+                    existing_min_kjmol = float(minima[0][0])
                 db.disconnect()
             else:
+                conformations = []
                 create_flex_database(filename_prefix)
 
             if sobol_points > 0:
-                scan_points = FlexMolecule.make_sobol_points_of_internals(
-                    internals, sobol_points
+                all_points = FlexMolecule.make_sobol_points_of_internals(
+                    internals, sobol_points, coupled=coupled_scan_dofs
                 )
             else:
-                scan_points = FlexMolecule.make_combination_of_internal_steps(internals)
+                all_points = FlexMolecule.make_combination_of_internal_steps(
+                    internals, coupled=coupled_scan_dofs
+                )
 
-            map_dict = {}
-            if exists_db:
-                new_scan_points = []
-                new_id = 0
-                for idx, item in enumerate(scan_points):
-                    element = str(idx) + "_" + filename_prefix
-                    if element not in conformations:
-                        new_id += 1
-                        LOG.info("Conformer %i is not in the database.", int(idx))
-                        new_scan_points += [item]
-                        map_dict[str(new_id - 1)] = str(idx)
-                scan_points = new_scan_points
-            else:
-                with open(filename_prefix + "-angles.dat", "w+") as file_angles:
-                    for idx, point in enumerate(scan_points):
-                        line = (
-                            str(idx)
-                            + "  "
-                            + "  ".join(
-                                map(
-                                    str,
-                                    [
-                                        round(math.degrees(x.get_current_offset()), 1)
-                                        for x in point
-                                    ],
-                                )
-                            )
-                            + "\n"
+            indexed_points = [
+                (str(index), point)
+                for index, point in enumerate(all_points)
+                if f"{index}_{filename_prefix}" not in conformations
+            ]
+
+            if not exists_db:
+                with open(filename_prefix + "-angles.dat", "w+") as handle:
+                    for index, point in enumerate(all_points):
+                        offsets = [
+                            round(math.degrees(item.get_current_offset()), 1)
+                            for item in point
+                        ]
+                        handle.write(
+                            f"{index}  " + "  ".join(map(str, offsets)) + "\n"
                         )
-                        file_angles.write(line)
 
-            ave, res = divmod(len(scan_points), nprocs)
-            count = np.array([ave + 1 if p < res else ave for p in range(nprocs)])
-            starts = [sum(count[:p]) for p in range(nprocs)]
-            ends = [sum(count[: p + 1]) for p in range(nprocs)]
-            scan_points = [scan_points[starts[p] : ends[p]] for p in range(nprocs)]
+            quotient, remainder = divmod(len(indexed_points), nprocs)
+            counts = [
+                quotient + 1 if process < remainder else quotient
+                for process in range(nprocs)
+            ]
+            starts = [sum(counts[:process]) for process in range(nprocs)]
+            chunks = [
+                indexed_points[starts[p] : starts[p] + counts[p]]
+                for p in range(nprocs)
+            ]
         else:
-            exists_db = None
-            map_dict = None
-            scan_points = None
-            starts = None
+            chunks = None
+            existing_min_kjmol = None
 
-        exists_db = comm.bcast(exists_db, root=0)
-        map_dict = comm.bcast(map_dict, root=0)
-        starts = comm.bcast(starts, root=0)
-        data_flex = comm.scatter(scan_points, root=0)
+        existing_min_kjmol = comm.bcast(existing_min_kjmol, root=0)
+        local_points = comm.scatter(chunks, root=0)
+        records = []
 
-        data_dict = {}
-        for id, point in enumerate(data_flex):
-            if exists_db:
-                id_label = map_dict[str(id + starts[rank])]
-            else:
-                id_label = str(id + starts[rank])
+        # Preserve the intended molecular topology from the undistorted
+        # structure. Do not infer the reference topology from a distorted
+        # geometry, where an unphysical close contact could appear as a bond.
+        original_bonds = {
+            tuple(sorted((int(i), int(j)))) for i, j in self.bond_keys()
+        }
+        original_angles = [
+            tuple(int(index) for index in angle) for angle in self.angle_keys()
+        ]
 
+        # Phase 1: Perform a constrained optimisation or single point calculation for every generated conformer.
+        for id_label, point in local_points:
+            molec_name = f"{id_label}_{filename_prefix}"
             LOG.info(
-                "%i: Applying values %s",
-                int(id_label),
+                "%s: Applying values %s",
+                id_label,
                 [round(math.degrees(x.get_current_offset()), 1) for x in point],
             )
-            molec_name = id_label + "_" + filename_prefix
+            mod_mol = copy.deepcopy(self)
             factors = [x.get_current_offset() for x in point]
-            internals_list = [str(x).split()[0] for x in point]
-            try:
-                mod_mol = copy.deepcopy(self)
-                mod_mol.apply_mode_addition_in_internals(
-                    factors=factors,
-                    internals_list=internals_list,
-                    dQnormThr=2.0e-6,
-                    recompute_K_thr=10.0,
-                    strict_dihedrals=False,
-                )
-
-            except Exception as exc:
-                LOG.info(
-                    f"""Molecule {molec_name} produced the folloiwing exception in the apply_mode_addition_in_internals function: 
-                    {traceback.format_exc()}"""
-                )
-                continue
-
-            # Calculation of the molecular axes, multipoles, single-point energy,
-            # charge and res file by calling 'generate_multipoles' function in cspy/apps/dma.py
-            xyz_file = mod_mol.xyz_string_to_database(comment=f"{molec_name}")
-            name = f"{molec_name}.xyz"
-            with open(name, "w+") as f:
-                f.write(xyz_file)
-
-            title = generate_combined_name(filenames=[name])
-            combined_res_filename = f"{title}.res"
-            mf_format = (
-                title + "{}.dma"
-            )  # The {} are filled in by fit_multipoles_with_mulfit() in cspy/apps/dma.py
-            crystal = generate_combined_res(
-                [name], title, combined_res_filename, sort=True
+            mod_mol.apply_mode_addition_in_internals(
+                factors=factors,
+                internals_list=[str(x).split()[0] for x in point],
+                dQnormThr=2.0e-6,
+                recompute_K_thr=10.0,
+                strict_dihedrals=False,
             )
-            if potential == "W" and foreshorten_hydrogens is None:
-                foreshorten_hydrogens = 0.1
+
+            # Sanity check 1: the distortion should have changed the conformation
+            # If the conformation is the same, there's no reason to keep it
+            if self.to_rigid_molecule() == mod_mol.to_rigid_molecule() and not sum(np.asarray(factors)) == 0:
                 LOG.info(
-                    "Reducing hydrogen bond lengths by: %.2f", foreshorten_hydrogens
-                )
-            try:
-                cleanup_files = generate_multipoles(
-                    crystal,
-                    [0],  # ranks
-                    mf_format,
-                    potential_type=potential,
-                    axis_file=None,
-                    basis_set=basis_set,
-                    method=method,
-                    dma_switch=4,
-                    foreshorten_hydrogens=foreshorten_hydrogens,
-                    hydrogen_radius=None,
-                    xyz_filenames=[name],
-                    charges=charges,
-                    multiplicities=multiplicities,
-                    constraints=constraints,
-                    redundant=redundant,
-                    flex_scf=True,
-                    **gaussian_args,
-                )
-            except Exception as e:
-                LOG.info(
-                    f"""Molecule {molec_name} produced the following exception:\n{traceback.format_exc()}"""
+                    "%s: is unchanged by distortion."
+                    "Skipping.",
+                    molec_name,
                 )
                 continue
 
-            e = None
-            try:
-                e = mod_mol.get_fchk_gaussian_energy(molec_name + "_A.fchk")
-            except CSPyException as exc:
-                LOG.info(f"{molec_name}_A.fchk: No Energy found")
-            except IOError as exc:
-                LOG.info(f"{molec_name}_A.fchk does not exist, skipping")
-            if e is None:
+            # Sanity check 2: the distortion must not change the molecular
+            # graph according to CSPy's native distance-based connectivity.
+            distorted_bonds = {
+                tuple(sorted((int(i), int(j))))
+                for i, j in mod_mol.bond_keys()
+            }
+            if distorted_bonds != original_bonds:
+                new_bonds = sorted(distorted_bonds - original_bonds)
+                broken_bonds = sorted(original_bonds - distorted_bonds)
+                LOG.info(
+                    "%s: distortion changed molecular connectivity. "
+                    "New bonds: %s; broken bonds: %s. Skipping.",
+                    molec_name,
+                    new_bonds,
+                    broken_bonds,
+                )
                 continue
-            else:
-                mod_mol.init_from_fchk(molec_name + "_A.fchk")
-                mod_mol.xyz_print_to_file(
-                    f"{molec_name}-out.xyz",
+
+            # Sanity check 3: reject severe non-bonded intramolecular
+            # overlaps. 1-2 and 1-3 pairs are excluded using the original
+            # topology; 1-4 and more distant pairs are checked.
+            clashes = mod_mol.find_intramolecular_clashes(
+                bond_keys=original_bonds,
+                angle_keys=original_angles,
+                scale=vdw_clash_scale,
+            )
+            if clashes:
+                clash_summary = [
+                    (i, j, round(distance, 3), round(ratio, 3))
+                    for i, j, distance, _, ratio in clashes
+                ]
+                LOG.info(
+                    "%s: severe intramolecular vdW clash(es) at scale %.2f: "
+                    "(atom_i, atom_j, distance_A, vdW_ratio) = %s. Skipping.",
+                    molec_name,
+                    vdw_clash_scale,
+                    clash_summary,
+                )
+                continue
+
+            # perform constrained GO
+            if len(constraints) != 0:
+                try:
+                    charge = int(str(charges).split()[0])
+                    multiplicity = int(str(multiplicities).split()[0])
+                    optimized = FlexMolecule()
+                    qm_files = []
+
+                    if backend == "gaussian":
+                        log_file, fchk_file = run_g09(
+                            mod_mol,
+                            molec_name + "_A",
+                            charge=charge,
+                            multiplicity=multiplicity,
+                            basis_set=basis_set,
+                            method=method,
+                            redundant=redundant,
+                            constraints=constraints,
+                            flex_scf=bool(constraints),
+                            **gaussian_args,
+                        )
+                        energy_hartree = optimized.get_fchk_gaussian_energy(str(fchk_file))
+                        optimized.init_from_fchk(str(fchk_file))
+                        qm_files.extend([str(log_file), str(fchk_file)])
+                    elif backend == "orca":
+                        output_file = molec_name + "_A.out"
+                        xyz_file = molec_name + "_A.xyz"
+                        gbw_file = molec_name + "_A.gbw"
+                        current_orca_args = dict(orca_args)
+                        minimizer = OrcaMinimizer(
+                            method=method,
+                            basis_set=basis_set,
+                            opt=bool(constraints),
+                            opt_keyword=current_orca_args.pop("opt_keyword", "Opt"),
+                            **current_orca_args,
+                        )
+                        minimizer.minimize_molecule(
+                            mod_mol.to_rigid_molecule(),
+                            name=molec_name + "_A",
+                            charge=charge,
+                            multiplicity=multiplicity,
+                            constraints=constraints,
+                            log_file=output_file,
+                            xyz_file=xyz_file,
+                            gbw_file=gbw_file,
+                        )
+
+                        _, energy_hartree = find_energies(
+                            minimizer.last_log_contents
+                        )
+            
+                        if not np.isfinite(energy_hartree):
+                            raise CSPyException("No final ORCA energy found")
+                        if constraints:
+                            optimized.init_from_xyz(xyz_file)
+                        else:
+                            optimized = copy.deepcopy(mod_mol)
+                        qm_files.extend([output_file, xyz_file, gbw_file])
+                    else:
+                        raise ValueError(f"Unsupported scan backend: {backend}")
+                    
+                except Exception:
+                    LOG.error(
+                        "%s failed during the %s calculation:\n%s",
+                        molec_name,
+                        backend,
+                        traceback.format_exc(),
+                    )
+
+                opt_xyz = molec_name + "-out.xyz"
+                optimized.xyz_print_to_file(
+                    opt_xyz,
                     comment=f"Output cartesian coordinates of {molec_name}",
                 )
+                records.append(
+                    {
+                        "name": molec_name,
+                        "molecule": optimized,
+                        "energy_hartree": energy_hartree,
+                        "energy_kjmol": energy_hartree * HA2KJ_PER_MOL,
+                        "opt_xyz": opt_xyz,
+                        "qm_files": qm_files,
+                    }
+                )
+                
+            else:
+                mod_mol.xyz_print_to_file(
+                        molec_name + ".xyz",
+                        comment=f"Output cartesian coordinates of {molec_name}",
+                    )
+                records.append(
+                    {
+                        "name": molec_name,
+                        "molecule": mod_mol,
+                        "energy_hartree": None,
+                        "energy_kjmol": None,
+                        "opt_xyz": None,
+                        "qm_files": None,
+                    }
+                )
 
-                exts = ["-out.xyz", ".dma", ".mols", "_rank0.dma", ".res"]
-                conf_db_info = []
-                for ext in exts:
-                    with open(f"{molec_name+ext}", "r") as f:
-                        conf_db_info.append("".join([line for line in f]))
-                conf_db_info.insert(1, (e * Ha2kjmol))
+        if len(constraints) != 0:
+            local_min_kjmol = min(
+                    (record["energy_kjmol"] for record in records), default=math.inf
+                    )
+            from mpi4py import MPI
 
-                LOG.info(f"The energy of conformer {molec_name} is {e*Ha2kjmol}")
-                data_dict[molec_name] = conf_db_info
-                add_to_flex_database(data_dict, filename_prefix)
-                exts += [".xyz"]
-                cleanup_files += [molec_name + extension for extension in exts]
-            self.cleanup(cleanup_files)
-        LOG.debug(f'Rank {rank}: Completed assigned scan points. Waiting for other ranks to finish.')
+            global_min_kjmol = comm.allreduce(local_min_kjmol, op=MPI.MIN)
+            global_min_kjmol = min(global_min_kjmol, existing_min_kjmol)
+            if not np.isfinite(global_min_kjmol):
+                LOG.warning("No successful conformer energies were obtained")
+                comm.Barrier()
+                return
+
+        cutoff = (
+            math.inf
+            if multipole_energy_window is None
+            else global_min_kjmol + multipole_energy_window
+        )
+        if len(constraints) != 0:
+            LOG.info(
+                "GDMA cutoff: %.6f kJ mol-1 (minimum %.6f; window %s)",
+                cutoff,
+                global_min_kjmol,
+                multipole_energy_window,
+            )
         comm.Barrier()
+        
+        # Phase 2: GDMA only for conformers with strain energies below the user-defined energy window.
+        
+        for record in records:
+            molec_name = record["name"]
+            name = molec_name + ".xyz"
+            if len(constraints) != 0:
+                selected = record["energy_kjmol"] <= cutoff + 1.0e-9
+                database_values = [
+                    Path(record["opt_xyz"]).read_text(),
+                    record["energy_kjmol"],
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+                cleanup_files = list(record["qm_files"])
+            else:
+                selected = True
+                database_values = [
+                    Path(name).read_text(),
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+                cleanup_files = list()
+
+            if selected:
+                Path(name).write_text(record["molecule"].xyz_string_to_database(
+                    comment=molec_name
+                ))
+                title = generate_combined_name(filenames=[name])
+                crystal = generate_combined_res(
+                    [name], title, f"{title}.res", sort=True
+                )
+                multipole_kwargs = dict(gaussian_args)
+
+                # remove any lingering QM files before generating multipoles
+                qm_cleanup_files = []
+                for file in cleanup_files:
+                    if '.log' in file or '.fchk' in file:
+                        qm_cleanup_files.append(file)
+                for file in qm_cleanup_files:
+                    cleanup_files.remove(file)
+                self.cleanup(qm_cleanup_files)
+
+                cleanup_files.extend(
+                    generate_multipoles(
+                        crystal,
+                        [0],
+                        title + "{}.dma",
+                        potential_type=potential,
+                        basis_set=multipole_basis_set,
+                        method=multipole_method,
+                        dma_switch=4,
+                        foreshorten_hydrogens=foreshorten_hydrogens,
+                        xyz_filenames=[name],
+                        charges=charges,
+                        multiplicities=multiplicities,
+                        constraints=[],
+                        redundant="",
+                        flex_scf=False,
+                        **multipole_kwargs,
+                    )
+                )
+                aligned_mol = FlexMolecule()
+                aligned_mol.init_from_fchk(molec_name + "_A.fchk")
+                database_values[0] = aligned_mol.xyz_string(comment=f"Output cartesian coordinates of {molec_name}")
+                if database_values[1] == "":
+                    database_values[1] = aligned_mol.get_fchk_gaussian_energy(molec_name + "_A.fchk") * HA2KJ_PER_MOL
+                artifact_paths = [
+                    f"{molec_name}.dma",
+                    f"{molec_name}.mols",
+                    f"{molec_name}_rank0.dma",
+                    f"{molec_name}.res",
+                ]
+                database_values[2:] = [
+                    Path(path).read_text() for path in artifact_paths
+                ]
+                cleanup_files.extend([name, *artifact_paths])
+            else:
+                LOG.info(
+                    "%s: skipping GDMA; relative energy %.3f kJ mol-1",
+                    molec_name,
+                    record["energy_kjmol"] - global_min_kjmol,
+                )
+
+            add_to_flex_database(
+                {molec_name: database_values}, filename_prefix
+            )
+            if len(constraints) != 0:
+                cleanup_files.append(record["opt_xyz"])
+            self.cleanup(cleanup_files)
+
+        comm.Barrier()
+
+    def gaussian_scan(
+        self,
+        internals,
+        comm,
+        filename_prefix="scan",
+        gaussian_args=None,
+        **kwargs,
+    ):
+        return self.electronic_structure_scan(
+            internals,
+            comm,
+            filename_prefix=filename_prefix,
+            backend="gaussian",
+            gaussian_args=gaussian_args,
+            **kwargs,
+        )
+
+    def orca_scan(
+        self,
+        internals,
+        comm,
+        filename_prefix="scan",
+        orca_args=None,
+        gaussian_args=None,
+        **kwargs,
+    ):
+        return self.electronic_structure_scan(
+            internals,
+            comm,
+            filename_prefix=filename_prefix,
+            backend="orca",
+            orca_args=orca_args,
+            gaussian_args=gaussian_args,
+            **kwargs,
+        )

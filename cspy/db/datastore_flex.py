@@ -48,17 +48,37 @@ class DataStoreFlex:
 
         for attempt in range(retries):
             try:
-                conn = sqlite3.connect(self.filename, **kwargs)
+                conn = sqlite3.connect(
+                    self.filename,
+                    timeout=60,
+                    **kwargs
+                )
+
+                conn.execute("PRAGMA busy_timeout = 60000")
+
                 if execute_schema:
                     conn.executescript(self._SCHEMA_FLEX)
+
                 self._connection = conn
                 return self.cursor()
+
             except sqlite3.DatabaseError as e:
-                LOG.error("Error establishing connection to %s: %s", self.filename, e)
-                if "database is locked" in str(e).lower() and attempt < retries - 1:
-                    LOG.debug("Retrying connection attempt %d", attempt + 1)
+                LOG.error(
+                    "Error establishing connection to %s: %s",
+                    self.filename,
+                    e
+                )
+
+                if (
+                    "database is locked" in str(e).lower()
+                    and attempt < retries - 1
+                ):
+                    LOG.debug(
+                        "Retrying connection attempt %d",
+                        attempt + 1
+                    )
                 else:
-                    raise e
+                    raise
 
     def commit(self):
         """Force a commit on the database connection"""
@@ -258,7 +278,7 @@ class CspDataStoreFlex(DataStoreFlex):
         columns, values = zip(*distorted_molecules.items())
 
         self.insert_many("distorted_molecules", distorted_molecules, replace=True)
-        self.commit()
+        #self.commit()
 
     def add_crystal_structures(self, structures, **kwargs):
         self.insert_many("crystal", structures, **kwargs)

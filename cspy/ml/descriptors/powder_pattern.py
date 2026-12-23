@@ -9,6 +9,37 @@ LOG = logging.getLogger(__name__)
 #LOG.setLevel(logging.DEBUG)
 DEFAULT_SEPARATION = 0.02
 DEFAULT_TT_RANGE = (0, 20)
+PYMATGEN_LORENTZIAN_FWHM = 0.05
+
+
+def calculate_crystal_powder_pattern(crystal, backend):
+    """Return a crystal's PXRD array using the configured backend.
+
+    Descriptor generation is auxiliary to CSP.  A missing executable, an
+    unparsable CIF, or a diffraction failure must therefore not discard an
+    otherwise valid minimized structure.
+    """
+    if backend is None or backend is False:
+        return None
+
+    method = str(backend).strip().lower()
+    if method in {"", "none", "false", "off"}:
+        return None
+    if method not in {"platon", "pymatgen"}:
+        LOG.warning("Unknown PXRD backend %r; descriptor was not calculated", backend)
+        return None
+
+    try:
+        pattern = crystal.calculate_powder_pattern(method=method)
+    except Exception as exc:
+        LOG.warning(
+            "PXRD calculation with %s failed; keeping structure without the "
+            "descriptor: %s",
+            method,
+            exc,
+        )
+        return None
+    return None if pattern is None else pattern.pattern
 
 
 class PowderPattern:
@@ -58,7 +89,7 @@ class PowderPattern:
                 return None
 
         tt_max = two_theta_range[1]
-        args = ["-o", "-Q{:d}".format(tt_max)]
+        args = ["-o", "-Q{:d}".format(int(np.ceil(tt_max)))]
         if wavelength:
             args += ["-{:s}".format(wavelength)]
         if working_directory is None:
@@ -76,8 +107,13 @@ class PowderPattern:
             LOG.error("Output contents\n%s", exe.output_contents)
             return None
         x = PowderSietronics(cpi_contents)
+        # Platon always starts the profile at its own 2theta origin (0 deg), so
+        # crop to the requested range instead of relabelling the whole profile
+        step = x.two_theta[1] - x.two_theta[0]
+        tt = x.two_theta[0] + step * np.arange(len(x.intensities))
+        keep = tt >= two_theta_range[0] - 0.5 * step
         return PowderPattern(
-            x.intensities, two_theta_range=two_theta_range, separation=separation
+            x.intensities[keep], two_theta_range=two_theta_range, separation=separation
         )
 
     @classmethod
@@ -96,7 +132,13 @@ class PowderPattern:
         separation=DEFAULT_SEPARATION,
         wavelength="CuKa",
     ):
-        """Calculate a binned powder pattern from a CIF using pymatgen."""
+        """Calculate the CSPy 2-style powder pattern from a CIF using pymatgen.
+
+        CSPy 2 broadened every calculated Bragg reflection with a Lorentzian
+        profile before sampling it on the regular two-theta grid.  Retaining
+        that profile is important for the cosine prefilter used by PXRD
+        clustering: small peak shifts should still leave overlapping signal.
+        """
         from pymatgen.analysis.diffraction.xrd import XRDCalculator
         from pymatgen.core import Structure
 
@@ -111,7 +153,7 @@ class PowderPattern:
         structure = Structure.from_str(contents, fmt="cif")
         diffraction = XRDCalculator(wavelength=wavelength).get_pattern(
             structure,
-            scaled=True,
+            scaled=False,
             two_theta_range=two_theta_range,
         )
         if len(diffraction.x) == 0:
@@ -121,12 +163,19 @@ class PowderPattern:
             )
             return None
 
-        bin_edges = np.linspace(start, stop, nbins + 1)
-        intensities, _ = np.histogram(
-            diffraction.x,
-            bins=bin_edges,
-            weights=diffraction.y,
-        )
+        grid = np.arange(start, stop, separation)
+        if len(grid) != nbins:
+            raise ValueError("unexpected number of points in two-theta grid")
+
+        # Keep the reflection profile used by CSPy 2 and PLATON's simulated
+        # powder output.  A point-bin histogram makes slightly shifted peaks
+        # orthogonal and causes the cosine prefilter to miss duplicates.
+        lorentzian_a = (2 / PYMATGEN_LORENTZIAN_FWHM) ** 2
+        intensities = np.zeros_like(grid)
+        for two_theta, intensity in zip(diffraction.x, diffraction.y):
+            intensities += intensity / (
+                1 + lorentzian_a * (grid - two_theta) ** 2
+            )
         return cls(
             intensities,
             two_theta_range=two_theta_range,

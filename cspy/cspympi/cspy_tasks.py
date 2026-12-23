@@ -12,7 +12,7 @@ from cspy.crystal.generate_crystal import CrystalGenerator
 from cspy.db.key import CspDatabaseId
 from cspy.minimize import CompositeMinimizer
 from cspy.minimize import single_point_evaluation
-from cspy.ml.descriptors import PowderPattern
+from cspy.ml.descriptors import calculate_crystal_powder_pattern
 from .worker import Worker
 from cspy.util.path import Path
 from cspy.db import CspDataStoreFlex
@@ -331,6 +331,7 @@ class CSPyWorker(Worker):
             for id, item in enumerate(self.data["dbs"]):
                 db = CspDataStoreFlex(item + ".db")
                 elimit = self.data["min_energy"][id] + self.data["conf_energy_window"]
+  
                 # get the id of all conformations below elimit
                 ids = [
                     row[0]
@@ -346,7 +347,7 @@ class CSPyWorker(Worker):
                 for row in db.select(
                     "distorted_molecules",
                     ["id", "axes", "xyz_coordinates", "charges", "mults", "energy"],
-                    f'where id = "{choice}"',
+                    f"where id = '{choice}'",
                 ):
                     file_name = str(spacegroup) + "_" + str(seed) + "_" + row[0]
                     xyz_files += [file_name + ".xyz"]
@@ -892,14 +893,9 @@ class CSPyWorker(Worker):
                             )
                     if check_through:
                         valid = True
-                        # pxrd is only supported descriptor atm but this can be expanded on
-                        # Platon is only supported method for pxrd, but we can add others (e.g. pymatgen)
-                        if self.data["descriptors"].get("pxrd", None) in ['Platon']:
-                            pp = PowderPattern.from_cif_string(crystal.to_cif_string())
-                            if pp is not None:
-                                xrd = pp.pattern
-                        else:
-                            xrd = None
+                        xrd = calculate_crystal_powder_pattern(
+                            crystal, self.data["descriptors"].get("pxrd")
+                        )
 
                 if self.data["flex"]:
                     energy += _mean_conformational_energy_correction(

@@ -9,7 +9,10 @@ from cspy.crystal import Crystal
 from cspy.crystal.space_group import n_symops_from_SG
 from cspy.db.key import CspDatabaseId
 from cspy.minimize import CompositeMinimizer
+from cspy.minimize import GulpMinimizer
 from cspy.minimize import single_point_evaluation
+from cspy.ml.descriptors import calculate_crystal_powder_pattern
+from cspy.minimize import dftb_calculator
 from cspy.ml.descriptors import PowderPattern
 from cspy.sample.mc.mc_change import MC
 from .worker import Worker, WorkerCommTag
@@ -188,18 +191,30 @@ class ThresholdWorker(Worker):
         ini_res = structure.file_content
         u_index = float("nan")
 
-        charges = DistributedMultipoles.from_dma_string(self.data["charges"])
-        multipoles = DistributedMultipoles.from_dma_string(self.data["multipoles"])
-        axis = self.data["axis"]
         bondlength_cutoffs = self.data["bondlength_cutoffs"]
         minimization_settings = self.data["minimization"]
         check_spe = self.data["check_single_point_energy"]
         configure(minimization_settings)
 
-        minimizer = CompositeMinimizer.from_defaults(
-            charges=charges, axis=axis, multipoles=multipoles,
-            bondlength_cutoffs=bondlength_cutoffs, crystal_info = crystal_info, Zp=Zp
-        )
+        # spe_kind is only set when requested explicitly; otherwise keep DMACRYS
+        if self.data['mc'].get('spe_kind') == 'dftb':
+            minimizer = CompositeMinimizer.from_defaults(
+                bondlength_cutoffs=bondlength_cutoffs
+            )
+
+        elif self.data['mc'].get('spe_kind') == 'gulp':
+            minimizer = CompositeMinimizer.from_defaults(
+                bondlength_cutoffs=bondlength_cutoffs
+            )
+
+        else:
+            charges = DistributedMultipoles.from_dma_string(self.data["charges"])
+            multipoles = DistributedMultipoles.from_dma_string(self.data["multipoles"])
+            axis = self.data["axis"]
+            minimizer = CompositeMinimizer.from_defaults(
+                charges=charges, axis=axis, multipoles=multipoles,
+                bondlength_cutoffs=bondlength_cutoffs
+            )
 
         structure = Crystal.from_shelx_string(structure.file_content)
         structure_id = CspDatabaseId.from_components(
@@ -238,7 +253,10 @@ class ThresholdWorker(Worker):
             structure_id = CspDatabaseId.from_components(
                 name, self.task_name, sg, trial_number, minimization_step, mc_step
             )
-            energy = crystal.properties["lattice_energy"]
+            energy = crystal.properties["lattice_energy"] # PB - not sure how this works with DFTB since shouldn't have a lattice energy
+            LOG.info('lattice energy: %f', energy)
+            #LOG.info('final energy: %f', crystal.properties['final_energy'])
+            #LOG.info('initial energy: %f', crystal.properties['initial_energy'])
             density = crystal.properties["density"]
             mtime = crystal.properties["minimization_time"]
             res = crystal.to_shelx_string(titl=f"{structure_id} {energy} {density}")
@@ -265,14 +283,9 @@ class ThresholdWorker(Worker):
                         )
                 if check_through:
                         valid = True
-                        # pxrd is only supported descriptor atm but this can be expanded on
-                        # Platon is only supported method for pxrd, but we can add others (e.g. pymatgen)
-                        if self.data["descriptors"].get("pxrd", None) in ['Platon']:
-                            pp = PowderPattern.from_cif_string(crystal.to_cif_string())
-                            if pp is not None:
-                                xrd = pp.pattern
-                        else:
-                            xrd = None
+                        xrd = calculate_crystal_powder_pattern(
+                            crystal, self.data["descriptors"].get("pxrd")
+                        )
 
             crystals.append(
                 MC_MinimizedStructure(
@@ -475,8 +488,15 @@ class ThresholdWorker(Worker):
             rng=rng,
         )
         mc_control.update_sg(res_in)
-        
-        # Apply random MC move and check bonding is unchanged, repeat until valid.
+
+        bonds = []
+        crys_old = Crystal.from_shelx_string(res_in)
+        for mol in crys_old.asym_mols():
+            if mol.bonds is None:
+                mol.guess_bonds()
+            bonds.append(mol.bonds.todense())
+        self.data["mc"]["bonds"] = bonds
+
         while True:
             res_new, move_data = mc_control.mc_move(res_in)
             LOG.debug("trial {} step {} move selected: {}".format(seed, mc_step, move_data))
@@ -493,7 +513,7 @@ class ThresholdWorker(Worker):
                     except ValueError:
                         continue
                 else:
-                    valid = False
+                    valid = False # PB - This needs to be changed for threshold as bonds are expected to change
             if valid:
                 return PerturbedStructure(
                     name=name,
@@ -532,10 +552,42 @@ class ThresholdWorker(Worker):
         bondlength_cutoffs = self.data["bondlength_cutoffs"]
         u_index = float("nan")
     
-        electrostatics = DistributedMultipoles.from_dma_string(self.data["electrostatics"])
-    
         time1 = time.time()
         structure = Crystal.from_shelx_string(structure.file_content)
+        kind = self.data['mc'].get('spe_kind')
+
+        if kind is None or kind.lower() == 'dmacrys':
+            electrostatics = DistributedMultipoles.from_dma_string(self.data["electrostatics"])
+            energy, density = single_point_evaluation(
+                structure,
+                electrostatics,
+                self.data["axis"],
+                bondlength_cutoffs=bondlength_cutoffs,
+                potential=self.data["minimization"]["neighcrys"]["potential"],
+                name=name,
+                **self.data["minimization"]["dmacrys"],
+            )
+        elif kind == 'dftb':    
+            try: # should put error catching in the dftb code if unable to calculate energy, like dmacrys
+                result = dftb_calculator(structure, single_point=True)
+                energy = (float(result.properties['energy']) * 2625.5) / len(result.unit_cell_molecules())
+                density = float(result.properties['density'])
+            except:
+                energy = None
+                density = None
+
+        elif kind == 'gulp':
+            # gulp_calculator is not defined in cspy.minimize (3.2.1); import here so only this path fails
+            from cspy.minimize import gulp_calculator
+            try: # should put error catching in the gulp code if unable to calculate energy, like dmacrys
+                result = gulp_calculator(structure, single_point=True)
+                energy = (float(result.properties['lattice_energy'])) / len(result.unit_cell_molecules())
+                density = float(result.properties['density'])
+            except:
+                energy = None
+                density = None
+                
+
 
         # Calculate Zp
         if Zp == "calculate":
@@ -559,6 +611,7 @@ class ThresholdWorker(Worker):
         mtime = time.time() - time1
         res = structure.to_shelx_string(titl=f"{structure_id} {energy} {density}")
         xrd = None
+            
     
         return MC_MinimizedStructure(
             name=name,

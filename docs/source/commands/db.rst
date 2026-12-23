@@ -186,6 +186,16 @@ explicit backend so every descriptor is generated consistently. Platon and
 pymatgen patterns should not be mixed without validating the clustering
 thresholds on representative structures.
 
+The pymatgen backend uses the CSPy 2 powder-profile convention: unscaled Bragg
+intensities are broadened with a Lorentzian profile of FWHM 0.05 degrees on the
+regular two-theta grid. This broadening preserves overlap between slightly
+shifted peaks for the cosine prefilter used by ``cdtw_cos``.
+
+For a single input database with missing descriptors, ``--jobs`` controls the
+number of worker processes used to generate them. Successful patterns are
+committed to the input database every 100 structures, so an interrupted command
+can be restarted and will calculate only the descriptors that are still absent.
+
 
 Extracting crystal structures from a database
 ------------------------------------------------
@@ -201,11 +211,35 @@ If you’d prefer to work with a csv file, you can dump out the data about uniqu
 This will result in a data table being written to ``structures.csv``, and an archive of SHELX res files being written to ``structures.zip``.
 By default this will only export unique structures.
 
-If you want to dump structures within a specificed energy range from the global minimium structure, this can be done with the ``-e`` flag:
+If you want to dump structures within a specificed energy range relative to the global minimium structure, this can be done with the ``-e`` flag:
 
 .. code:: bash
 
-   cspy-db dump output.db -e 7 # only unique structures 7 kJ mol^-1 from the global minimum
+   cspy-db dump output.db -e 2 7 # only unique structures with energy greater than 2 kJ mol^-1 from the global minimum but less than 7 kJ mol^-1 from the global minimum
+
+The same can be achieved with a density range with the ``-d`` flag:
+
+.. code:: bash
+
+   cspy-db dump output.db -d 1 1.1 # only unique structures with density greater than 1 g cm^-3 but less than 7 g cm^-3
+
+You can also selectively dump from specific space groups via the ``-spg`` flag:
+
+.. code:: bash
+
+   cspy-db dump output.db --spg 14 # only unique structures in space group 14 (P21/c)
+
+If you have a structure(s) with a specific id in mind, you can dump only those with the ``--id`` flag:
+
+.. code:: bash
+
+   cspy-db dump output.db --id molecule-QR-14-123-2 molecule-QR-14-201-2 # only structures with ids molecule-QR-14-123-2 and molecule-QR-14-201-2
+
+You can even put them all together!
+
+.. code:: bash
+
+   cspy-db dump output.db -e 2 7 -d 1 1.1 --spg 14 --id molecule-QR-14-123-2 molecule-QR-14-201-2 # only unique structures that match all the above criteria
 
 If you would prefer to have these structures in a database format, add the ``--copy-db`` flag.
 

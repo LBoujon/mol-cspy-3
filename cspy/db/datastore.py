@@ -610,7 +610,8 @@ class CspDataStore(DataStore):
     def copy_unique_structures_within_range(self, dbname, 
                                             energy_min: float = None, energy_max: float = None, 
                                             density_min: float = None, density_max: float = None,
-                                            spacegroup: int = None, include_duplicates : bool = False) -> None:
+                                            spacegroup: int = None, include_duplicates : bool = False,
+                                            structure_ids: list = None) -> None:
         
         """
         Take all crystal structures within specified energy-density range and copy to a new database.
@@ -656,6 +657,9 @@ class CspDataStore(DataStore):
         if spacegroup is not None:
             conditions.append(("crystal.spacegroup = {} "
                                 ).format(spacegroup))
+        
+        if structure_ids is not None:
+            conditions.append(("crystal.id in (" + ",".join(["'" + id + "'" for id in structure_ids]) + ")"))
 
         if conditions:
             property_range_sql = " where " + "and ".join(conditions)
@@ -683,8 +687,8 @@ class CspDataStore(DataStore):
             self.commit()
             self.query("detach tmp") 
         else:
-            LOG.error("No tolerances provided. Must specify energy_min, energy_max, density_min, or density_max. Refusing to proceed...")
-
+            LOG.error("No tolerances provided. Must specify energy_min, energy_max, density_min, density_max, or spacegroup or ID selection. Refusing to proceed...")
+    
     def copy_equivalence_table_to(self, dbname):
         if self.has_unique_structure_information():
             other = CspDataStore(dbname)
@@ -741,6 +745,38 @@ class CspDataStore(DataStore):
             trial_structures["trial_number"].append(r.trial_number)
             trial_structures["valid"].append(True)
             trial_structures["minimization_time"].append(r.time)
+            if r.xrd is not None:
+                descriptors["id"].append(r.id)
+                descriptors["name"].append("xrd")
+                descriptors["value"].append(r.xrd)
+                descriptors["metadata"].append("{'two_theta': (0, 20), 'sep': 0.02}")
+
+        if crystals:
+            self.insert_many("crystal", crystals, replace=True)
+        if trial_structures:
+            self.insert_many("trial_structure", trial_structures, replace=True)
+        if descriptors:
+            self.insert_many("descriptor", descriptors, replace=True)
+        self.commit()
+
+    def add_mcsa_results(self, results):
+        crystals = defaultdict(list)
+        trial_structures = defaultdict(list)
+        descriptors = defaultdict(list)
+
+        for r in results:
+            crystals["id"].append(r.id)
+            crystals["spacegroup"].append(r.spacegroup)
+            crystals["energy"].append(r.energy)
+            crystals["density"].append(r.density)
+            crystals["file_content"].append(r.file_content)
+            trial_structures["id"].append(r.id)
+            trial_structures["minimization_step"].append(r.minimization_step)
+            trial_structures["trial_number"].append(r.trial_number)
+            trial_structures["valid"].append(True)
+            trial_structures["minimization_time"].append(r.time)
+            meta = {"cdtw_distance": r.distance_cdtw, "best_reference":r.best_reference, "min_difference": r.min_difference, "hkl_cos_d": r.hkl_cos_d, "volume_difference": r.volume_difference, "diffraction_differecne":r.diffraction_differecne, "pseudo_energy": r.pseudo_energy, "mc_moves_for_step": r.mc_moves_made, "total_mc_moves": r.total_mc_moves_made, "accepted_moves_per_frequency": r.accepted_moves_per_frequency, "move_size": r.move_size}
+            trial_structures["metadata"].append(json.dumps(meta))
             if r.xrd is not None:
                 descriptors["id"].append(r.id)
                 descriptors["name"].append("xrd")
